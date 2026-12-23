@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tda-office"
+version = "0.4.0"
+description = "PC Office Companion for TD-Assist (native KDE Plasma / Qt 6)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6-Essentials>=6.7",
+]
+
+[project.scripts]
+tda-office = "tda_office.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["tda_office*"]

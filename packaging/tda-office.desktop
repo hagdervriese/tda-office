@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=TDA-Office
+Comment=PC Office Companion for TD-Assist (Contacts, Ride Templates & Reports)
+Exec=tda-office
+Icon=tda-office
+Categories=Office;Finance;
+Terminal=false
+StartupWMClass=tda-office

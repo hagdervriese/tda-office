@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.venv-build/
+venv/
+
+# Build & packaging artifacts
+build/
+dist/
+*.AppImage
+*.AppImage.sha256
+SHA256SUMS
+*.spec
+
+# Local runtime data & exports (never commit user databases, tokens, or PDFs)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+config.json
+*.pdf
+
+# Editor / IDE
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local test artifacts
+.pytest_cache/
+.coverage
