@@ -7,13 +7,11 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QCompleter,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -27,6 +25,11 @@ from PySide6.QtWidgets import (
 from tda_office.core.database import TdaDatabase
 from tda_office.core.i18n import label_payment, t
 from tda_office.core.models import VALID_PAYMENT_TYPES, Address, RideTemplate
+from tda_office.gui.address_picker import (
+    attach_address_completer,
+    attach_passenger_completer,
+    pick_contact_dialog,
+)
 
 
 class TemplateDialog(QDialog):
@@ -44,13 +47,6 @@ class TemplateDialog(QDialog):
         self.setWindowTitle(t("templates.dlg.edit") if template else t("templates.dlg.new"))
         self.setMinimumWidth(520)
 
-        address_suggestions = sorted(
-            {c.formatted_address for c in contacts if c.formatted_address}
-        )
-        passenger_suggestions = sorted(
-            {c.display_name for c in contacts if c.display_name and c.display_name != "(Unnamed)"}
-        )
-
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
@@ -58,26 +54,34 @@ class TemplateDialog(QDialog):
         self.name_edit.setPlaceholderText(t("templates.dlg.name_ph"))
 
         self.passenger_edit = QLineEdit(self._template.passenger)
-        self._attach_completer(self.passenger_edit, passenger_suggestions)
+        attach_passenger_completer(self.passenger_edit, contacts)
 
         self.payer_edit = QLineEdit(self._template.payer)
         self.payer_edit.setPlaceholderText(t("templates.dlg.payer_ph"))
 
         start_row = QHBoxLayout()
         self.start_edit = QLineEdit(self._template.start_address)
-        self._attach_completer(self.start_edit, address_suggestions)
+        attach_address_completer(
+            self.start_edit,
+            contacts,
+            on_contact_picked=self._maybe_fill_passenger,
+        )
         pick_start_btn = QPushButton(t("common.pick"))
         pick_start_btn.setToolTip(t("templates.dlg.pick_start_tip"))
-        pick_start_btn.clicked.connect(lambda: self._pick_contact_into(self.start_edit))
+        pick_start_btn.clicked.connect(
+            lambda: self._pick_contact_into(self.start_edit, fill_passenger=True)
+        )
         start_row.addWidget(self.start_edit, 1)
         start_row.addWidget(pick_start_btn)
 
         dest_row = QHBoxLayout()
         self.dest_edit = QLineEdit(self._template.destination_address)
-        self._attach_completer(self.dest_edit, address_suggestions)
+        attach_address_completer(self.dest_edit, contacts)
         pick_dest_btn = QPushButton(t("common.pick"))
         pick_dest_btn.setToolTip(t("templates.dlg.pick_dest_tip"))
-        pick_dest_btn.clicked.connect(lambda: self._pick_contact_into(self.dest_edit))
+        pick_dest_btn.clicked.connect(
+            lambda: self._pick_contact_into(self.dest_edit, fill_passenger=False)
+        )
         dest_row.addWidget(self.dest_edit, 1)
         dest_row.addWidget(pick_dest_btn)
 
@@ -107,42 +111,22 @@ class TemplateDialog(QDialog):
 
         self.name_edit.setFocus()
 
-    @staticmethod
-    def _attach_completer(line_edit: QLineEdit, values: list[str]) -> None:
-        if not values:
-            return
-        completer = QCompleter(values, line_edit)
-        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        completer.setFilterMode(Qt.MatchFlag.MatchContains)
-        line_edit.setCompleter(completer)
-
-    def _pick_contact_into(self, target_edit: QLineEdit) -> None:
-        if not self._contacts:
-            QMessageBox.information(
-                self,
-                t("templates.no_contacts_title"),
-                t("templates.no_contacts_msg"),
-            )
-            return
-        labels = [
-            f"{c.display_name} — {c.formatted_address}" if c.formatted_address else c.display_name
-            for c in self._contacts
-        ]
-        chosen, ok = QInputDialog.getItem(
-            self,
-            t("templates.pick_contact_title"),
-            t("templates.pick_contact_label"),
-            labels,
-            0,
-            False,
-        )
-        if not ok or chosen not in labels:
-            return
-        contact = self._contacts[labels.index(chosen)]
-        if contact.formatted_address:
-            target_edit.setText(contact.formatted_address)
+    def _maybe_fill_passenger(self, contact: Address) -> None:
         if not self.passenger_edit.text().strip() and contact.display_name != "(Unnamed)":
             self.passenger_edit.setText(contact.display_name)
+
+    def _pick_contact_into(self, target_edit: QLineEdit, fill_passenger: bool = True) -> None:
+        contact = pick_contact_dialog(
+            self._contacts,
+            parent=self,
+            initial_query=target_edit.text(),
+        )
+        if contact is None:
+            return
+        if contact.formatted_address:
+            target_edit.setText(contact.formatted_address)
+        if fill_passenger:
+            self._maybe_fill_passenger(contact)
 
     def _on_accept(self) -> None:
         if not self.name_edit.text().strip():

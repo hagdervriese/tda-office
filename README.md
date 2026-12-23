@@ -4,7 +4,7 @@ Native Linux (KDE Plasma 6 / Wayland, Python 3 + Qt 6) PC Office Companion for *
 
 Designed for taxi and private-hire drivers to manage shared contacts, ride templates, pre-orders, shift corrections, and printable A4 reports comfortably on a desktop PC, syncing directly with **TD-Assist** over local home/office Wi-Fi without any cloud service.
 
-## Features (v0.4.0)
+## Features (v0.5.0)
 
 * **Multi-User Roles (Admin & Driver):**
   * **Admin (Superuser):** Manages Employees, Driver logins, Allowed TD-Assist Devices (with 1-button Wi-Fi LAN discovery & single-use pairing), Office Settings, and SQLite Backups under **Administration**.
@@ -14,7 +14,7 @@ Designed for taxi and private-hire drivers to manage shared contacts, ride templ
   * Syncs shared Contacts (`addresses`), Ride Templates (`ride_templates`), driver-scoped Pre-Orders (`pre_orders`), and one-way Shift exports (`shifts` + `shift_events` + `waitStops`) directly with TD-Assist's embedded Ktor server.
   * Automatic pre-sync SQLite hot backups with rotation; PC-reviewed/finalized/disqualified shifts are never overwritten by future phone syncs.
 * **Pre-Orders & Schedule PDF:**
-  * Create, filter, and manage upcoming pre-orders with a custom quick time picker and Ride Template autofill.
+  * Create, filter, and manage upcoming pre-orders with explicit (non-prefilled) Date & Time validation, a 24-hour analog Pixel-style clock time picker, multi-word umlaut-tolerant contact/address search, and Ride Template autofill.
   * Export clean A4 printable Pre-Orders schedules to PDF.
 * **Shifts Review, Editing & A4 Shift Report PDF (*Schichtabrechnung*):**
   * Automatic counter & revenue plausibility checks, Invoice fare handling (`paidPrice = 0.0`, co-pays tracked separately as `deposit`), human-readable durations (`Std. / Min.` / `h / min`).
@@ -56,7 +56,7 @@ PYTHON_BIN=.venv-build/bin/python bash packaging/build_appimage.sh
 
 To publish a release for automatic updates via [`appima`](https://github.com/hagdervriese/appima):
 
-1. Tag and push the release version (e.g. `v0.4.0`).
+1. Tag and push the release version (e.g. `v0.5.0`).
 2. Create a GitHub Release for that tag and attach `dist/tda-office-<version>-x86_64.AppImage` and `dist/SHA256SUMS`.
 3. `appima` will automatically detect new versions, verify SHA-256, extract the SVG icon, and update in place.
 

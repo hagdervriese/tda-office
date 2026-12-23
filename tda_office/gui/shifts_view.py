@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QCompleter,
     QDateEdit,
     QDialog,
     QDialogButtonBox,
@@ -59,6 +58,11 @@ from tda_office.core.models import (
 )
 from tda_office.core.shift_calc import ShiftSanityWarning, calculate_shift_summary
 from tda_office.core.shift_report_pdf import export_shift_report_pdf
+from tda_office.gui.address_picker import (
+    attach_address_completer,
+    attach_passenger_completer,
+    pick_contact_dialog,
+)
 from tda_office.gui.time_picker import TimePickerWidget
 
 
@@ -288,15 +292,17 @@ class WaitStopDialog(QDialog):
         base_date: QDate,
         default_start_ms: int,
         wait_stop: WaitStop | None = None,
+        contacts: list[Address] | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._base_date = base_date
         self._existing = wait_stop
+        self._contacts = contacts or []
         self.setWindowTitle(
             t("shifts.dlg.ws_edit_title") if wait_stop else t("shifts.dlg.ws_new_title")
         )
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(460)
 
         init_start_ms = wait_stop.start_time if wait_stop else default_start_ms
         init_end_ms = (
@@ -312,12 +318,19 @@ class WaitStopDialog(QDialog):
 
         self.start_picker = TimePickerWidget(QTime(dt_s.hour, dt_s.minute), self)
         self.end_picker = TimePickerWidget(QTime(dt_e.hour, dt_e.minute), self)
+        loc_row = QHBoxLayout()
         self.location_edit = QLineEdit(wait_stop.location if wait_stop else "")
         self.location_edit.setPlaceholderText(t("shifts.dlg.ws_loc_ph"))
+        attach_address_completer(self.location_edit, self._contacts)
+        loc_row.addWidget(self.location_edit, 1)
+        if self._contacts:
+            pick_loc = QPushButton(t("common.pick"))
+            pick_loc.clicked.connect(self._pick_location)
+            loc_row.addWidget(pick_loc)
 
         form.addRow(t("shifts.dlg.ev_start"), self.start_picker)
         form.addRow(t("shifts.dlg.ev_end"), self.end_picker)
-        form.addRow(t("shifts.dlg.ws_location"), self.location_edit)
+        form.addRow(t("shifts.dlg.ws_location"), loc_row)
         layout.addLayout(form)
 
         buttons = QDialogButtonBox(
@@ -328,6 +341,15 @@ class WaitStopDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _pick_location(self) -> None:
+        contact = pick_contact_dialog(
+            self._contacts,
+            parent=self,
+            initial_query=self.location_edit.text(),
+        )
+        if contact is not None and contact.formatted_address:
+            self.location_edit.setText(contact.formatted_address)
 
     def build_wait_stop(self) -> WaitStop:
         qd = self._base_date
@@ -367,11 +389,6 @@ class ShiftEventDialog(QDialog):
         self._event = event
         self.setWindowTitle(t("shifts.dlg.ev_edit") if event else t("shifts.dlg.ev_new"))
         self.setMinimumWidth(580)
-
-        addr_suggestions = sorted({c.formatted_address for c in contacts if c.formatted_address})
-        pax_suggestions = sorted(
-            {c.display_name for c in contacts if c.display_name and c.display_name != "(Unnamed)"}
-        )
 
         init_start_ms = event.start_time if event else shift.start_time
         init_end_ms = event.end_time if event else (init_start_ms + 15 * 60_000)
@@ -436,22 +453,30 @@ class ShiftEventDialog(QDialog):
         rform = QFormLayout()
 
         self.passenger_edit = QLineEdit(rd.passenger)
-        self._attach_completer(self.passenger_edit, pax_suggestions)
+        attach_passenger_completer(self.passenger_edit, contacts)
         self.payer_edit = QLineEdit(rd.payer)
 
         start_row = QHBoxLayout()
         self.start_addr_edit = QLineEdit(rd.start)
-        self._attach_completer(self.start_addr_edit, addr_suggestions)
+        attach_address_completer(
+            self.start_addr_edit,
+            contacts,
+            on_contact_picked=self._maybe_fill_passenger,
+        )
         pick_start = QPushButton(t("common.pick"))
-        pick_start.clicked.connect(lambda: self._pick_contact(self.start_addr_edit))
+        pick_start.clicked.connect(
+            lambda: self._pick_contact(self.start_addr_edit, fill_passenger=True)
+        )
         start_row.addWidget(self.start_addr_edit, 1)
         start_row.addWidget(pick_start)
 
         dest_row = QHBoxLayout()
         self.dest_addr_edit = QLineEdit(rd.destination)
-        self._attach_completer(self.dest_addr_edit, addr_suggestions)
+        attach_address_completer(self.dest_addr_edit, contacts)
         pick_dest = QPushButton(t("common.pick"))
-        pick_dest.clicked.connect(lambda: self._pick_contact(self.dest_addr_edit))
+        pick_dest.clicked.connect(
+            lambda: self._pick_contact(self.dest_addr_edit, fill_passenger=False)
+        )
         dest_row.addWidget(self.dest_addr_edit, 1)
         dest_row.addWidget(pick_dest)
 
@@ -584,14 +609,9 @@ class ShiftEventDialog(QDialog):
         self._on_type_changed()
         self._on_payment_changed()
 
-    @staticmethod
-    def _attach_completer(edit: QLineEdit, values: list[str]) -> None:
-        if not values:
-            return
-        comp = QCompleter(values, edit)
-        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        comp.setFilterMode(Qt.MatchFlag.MatchContains)
-        edit.setCompleter(comp)
+    def _maybe_fill_passenger(self, contact: Address) -> None:
+        if not self.passenger_edit.text().strip() and contact.display_name != "(Unnamed)":
+            self.passenger_edit.setText(contact.display_name)
 
     def _on_type_changed(self) -> None:
         is_taxi = str(self.type_combo.currentData() or "TAXI") == "TAXI"
@@ -626,26 +646,18 @@ class ShiftEventDialog(QDialog):
         if idx >= 0:
             self.payment_combo.setCurrentIndex(idx)
 
-    def _pick_contact(self, target: QLineEdit) -> None:
-        if not self._contacts:
-            QMessageBox.information(
-                self, t("templates.no_contacts_title"), t("templates.no_contacts_msg")
-            )
-            return
-        labels = [
-            f"{c.display_name} — {c.formatted_address}" if c.formatted_address else c.display_name
-            for c in self._contacts
-        ]
-        chosen, ok = QInputDialog.getItem(
-            self, t("templates.pick_contact_title"), t("templates.pick_contact_label"), labels, 0, False
+    def _pick_contact(self, target: QLineEdit, fill_passenger: bool = True) -> None:
+        contact = pick_contact_dialog(
+            self._contacts,
+            parent=self,
+            initial_query=target.text(),
         )
-        if not ok or chosen not in labels:
+        if contact is None:
             return
-        contact = self._contacts[labels.index(chosen)]
         if contact.formatted_address:
             target.setText(contact.formatted_address)
-        if not self.passenger_edit.text().strip() and contact.display_name != "(Unnamed)":
-            self.passenger_edit.setText(contact.display_name)
+        if fill_passenger:
+            self._maybe_fill_passenger(contact)
 
     def _refresh_wait_stops_table(self) -> None:
         self._wait_stops.sort(key=lambda w: w.start_time)
@@ -674,7 +686,7 @@ class ShiftEventDialog(QDialog):
         qd = self.date_edit.date()
         st = self.start_picker.time()
         default_ms = int(datetime(qd.year(), qd.month(), qd.day(), st.hour(), st.minute()).timestamp() * 1000)
-        dlg = WaitStopDialog(qd, default_ms, parent=self)
+        dlg = WaitStopDialog(qd, default_ms, contacts=self._contacts, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._wait_stops.append(dlg.build_wait_stop())
             self._refresh_wait_stops_table()
@@ -685,7 +697,7 @@ class ShiftEventDialog(QDialog):
             return
         qd = self.date_edit.date()
         ws = self._wait_stops[row]
-        dlg = WaitStopDialog(qd, ws.start_time, wait_stop=ws, parent=self)
+        dlg = WaitStopDialog(qd, ws.start_time, wait_stop=ws, contacts=self._contacts, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._wait_stops[row] = dlg.build_wait_stop()
             self._refresh_wait_stops_table()

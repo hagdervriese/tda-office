@@ -167,11 +167,31 @@ class PreOrdersTests(unittest.TestCase):
             employees=[self.emp1],
             default_employee_uuid=self.emp1.uuid,
         )
+        # New pre-order starts with empty date & time and warns if saved unset
+        from unittest.mock import patch
+        from PySide6.QtCore import QDate
+
+        self.assertFalse(dlg.date_edit.has_date())
+        self.assertFalse(dlg.time_picker.has_time())
         assert dlg.tpl_combo is not None
         dlg.tpl_combo.setCurrentIndex(1)
         dlg._apply_selected_template()
+
+        with patch("tda_office.gui.preorders_view.QMessageBox.warning") as warn_mock:
+            dlg._on_accept()
+            self.assertEqual(warn_mock.call_count, 1)
+
+        # Setting only date still warns about missing time
+        dlg.date_edit.setDate(QDate.currentDate().addDays(1))
+        self.assertTrue(dlg.date_edit.has_date())
+        with patch("tda_office.gui.preorders_view.QMessageBox.warning") as warn_mock:
+            dlg._on_accept()
+            self.assertEqual(warn_mock.call_count, 1)
+
+        # Setting time lets save succeed
         dlg.time_picker.hour_spin.setValue(6)
         dlg.time_picker.minute_spin.setValue(15)
+        self.assertTrue(dlg.time_picker.has_time())
         built = dlg.build_pre_order()
         built_dt = datetime.fromtimestamp(built.pickup_time / 1000.0)
         self.assertEqual((built_dt.hour, built_dt.minute), (6, 15))
@@ -180,6 +200,18 @@ class PreOrdersTests(unittest.TestCase):
         self.assertEqual(built.type_payment, "Invoice")
         self.assertEqual(built.employee_uuid, self.emp1.uuid)
         dlg.close()
+
+        # Editing an existing pre-order DOES prefill its saved date & time
+        edit_dlg = PreOrderDialog(
+            contacts=[contact],
+            templates=[tpl],
+            employees=[self.emp1],
+            order=built,
+        )
+        self.assertTrue(edit_dlg.date_edit.has_date())
+        self.assertTrue(edit_dlg.time_picker.has_time())
+        self.assertEqual((edit_dlg.time_picker.time().hour(), edit_dlg.time_picker.time().minute()), (6, 15))
+        edit_dlg.close()
 
         self.db.save_pre_order(built)
 

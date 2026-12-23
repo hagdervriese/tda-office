@@ -206,6 +206,111 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertIsNotNone(self.db.authenticate_user("hans", "newpass99"))
         pw_dlg.close()
 
+    def test_smart_address_picker_and_autocomplete(self) -> None:
+        from PySide6.QtWidgets import QLineEdit
+        from tda_office.gui.address_picker import (
+            ContactPickerDialog,
+            attach_address_completer,
+            filter_contacts,
+        )
+
+        contacts = [
+            Address(
+                first_name="Krankenhaus",
+                last_name="Borromäus",
+                street="Kirchstrasse",
+                house_number="62-67",
+                postal_code="12346",
+                city="Musterstadt",
+            ),
+            Address(
+                first_name="Praxis",
+                last_name="Dr Müller",
+                street="Annenstr",
+                house_number="11",
+                postal_code="12346",
+                city="Musterstadt",
+            ),
+            Address(
+                first_name="Marga",
+                last_name="Müller",
+                street="Holtgaster Str",
+                house_number="3",
+                postal_code="12347",
+                city="Musterdorf",
+            ),
+        ]
+
+        # Multi-word order-independent & German umlaut/ß matching
+        self.assertEqual(len(filter_contacts(contacts, "Borromäus Krankenhaus")), 1)
+        self.assertEqual(len(filter_contacts(contacts, "borromaus kirchstraße")), 1)
+        self.assertEqual(len(filter_contacts(contacts, "Müller")), 2)
+        self.assertEqual(len(filter_contacts(contacts, "Mueller")), 2)
+        self.assertEqual(len(filter_contacts(contacts, "Muller Praxis")), 1)
+
+        # Inline autocomplete matches by name and inserts clean formatted_address
+        edit = QLineEdit()
+        ctrl = attach_address_completer(edit, contacts)
+        assert ctrl is not None
+        ctrl._on_text_edited("Borromäus Krankenhaus")
+        self.assertEqual(ctrl.proxy.rowCount(), 1)
+        ctrl._apply_contact(contacts[0])
+        self.assertEqual(edit.text(), "Kirchstrasse 62-67, 12346 Musterstadt")
+
+        # Searchable ContactPickerDialog
+        dlg = ContactPickerDialog(contacts, initial_query="müller")
+        self.assertEqual(dlg.table.rowCount(), 2)
+        dlg._accept_selected()
+        self.assertIsNotNone(dlg.selected_contact)
+        assert dlg.selected_contact is not None
+        self.assertIn("Müller", dlg.selected_contact.last_name)
+        dlg.close()
+
+    def test_pixel_style_clock_time_picker(self) -> None:
+        from PySide6.QtCore import QPointF, QTime
+        from tda_office.gui.time_picker import ClockTimePickerDialog
+
+        dlg = ClockTimePickerDialog(QTime(8, 30))
+        face = dlg.clock_face
+        cx, cy = face.width() / 2.0, face.height() / 2.0
+
+        # Starts in hour mode
+        self.assertEqual(face.mode, "hour")
+        self.assertEqual(dlg.hour_btn.text(), "08")
+        self.assertEqual(dlg.minute_btn.text(), "30")
+
+        # Outer ring = first 12 hours (00..11)
+        self.assertEqual(face.value_at_pos(QPointF(cx, cy - 102)), 0)   # 12 o'clock -> 00
+        self.assertEqual(face.value_at_pos(QPointF(cx + 102, cy)), 3)   # 3 o'clock -> 03
+        self.assertEqual(face.value_at_pos(QPointF(cx, cy + 102)), 6)   # 6 o'clock -> 06
+        self.assertEqual(face.value_at_pos(QPointF(cx - 102, cy)), 9)   # 9 o'clock -> 09
+
+        # Inner ring = second 12 hours (12..23)
+        self.assertEqual(face.value_at_pos(QPointF(cx, cy - 64)), 12)   # 12 o'clock -> 12
+        self.assertEqual(face.value_at_pos(QPointF(cx + 64, cy)), 15)   # 3 o'clock -> 15
+        self.assertEqual(face.value_at_pos(QPointF(cx, cy + 64)), 18)   # 6 o'clock -> 18
+        self.assertEqual(face.value_at_pos(QPointF(cx - 64, cy)), 21)   # 9 o'clock -> 21
+
+        # Committing hour auto-advances to minute mode
+        face.hour_committed.emit(15)
+        self.assertEqual(face.mode, "minute")
+        self.assertEqual(dlg.hour_btn.text(), "15")
+
+        # Minute ring = 5-minute steps (00..55)
+        self.assertEqual(face.value_at_pos(QPointF(cx, cy - 102)), 0)
+        self.assertEqual(face.value_at_pos(QPointF(cx + 102, cy)), 15)
+        self.assertEqual(face.value_at_pos(QPointF(cx, cy + 102)), 30)
+        self.assertEqual(face.value_at_pos(QPointF(cx - 102, cy)), 45)
+        face.minute_changed.emit(45)
+        self.assertEqual(dlg.selected_time(), QTime(15, 45))
+
+        # Clicking header tiles switches modes freely
+        dlg.hour_btn.click()
+        self.assertEqual(face.mode, "hour")
+        dlg.minute_btn.click()
+        self.assertEqual(face.mode, "minute")
+        dlg.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QDate, Qt, QTime, QTimer, QUrl, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, Qt, QTime, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCalendarWidget,
     QCheckBox,
     QComboBox,
-    QCompleter,
     QDateEdit,
     QDialog,
     QDialogButtonBox,
@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -49,6 +48,11 @@ from tda_office.core.models import (
     UserAccount,
 )
 from tda_office.core.preorders_pdf import export_preorders_pdf
+from tda_office.gui.address_picker import (
+    attach_address_completer,
+    attach_passenger_completer,
+    pick_contact_dialog,
+)
 from tda_office.gui.time_picker import TimePickerWidget
 
 
@@ -57,6 +61,78 @@ def _date_to_range_ms(start_d: date, end_d: date) -> tuple[int, int]:
     start_dt = datetime.combine(start_d, time.min)
     end_dt = datetime.combine(end_d, time(23, 59, 59, 999000))
     return int(start_dt.timestamp() * 1000), int(end_dt.timestamp() * 1000)
+
+
+class NullableDateEdit(QWidget):
+    """Date picker that can start completely empty (unset) and opens a clean Calendar dialog."""
+
+    dateChanged = Signal(QDate)  # noqa: N815
+
+    def __init__(self, initial: QDate | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._date: QDate = QDate()
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+
+        self.display_edit = QLineEdit(self)
+        self.display_edit.setReadOnly(True)
+        self.display_edit.setPlaceholderText(t("preorders.dlg.date_ph"))
+        self.display_edit.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.display_edit.installEventFilter(self)
+
+        self.cal_btn = QPushButton(t("preorders.dlg.pick_date_btn"), self)
+        self.cal_btn.clicked.connect(self.open_calendar)
+
+        layout.addWidget(self.display_edit, 1)
+        layout.addWidget(self.cal_btn)
+
+        if initial is not None and initial.isValid():
+            self.setDate(initial)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        if obj is self.display_edit and event.type() == QEvent.Type.MouseButtonRelease:
+            self.open_calendar()
+            return True
+        return super().eventFilter(obj, event)
+
+    def has_date(self) -> bool:
+        return self._date.isValid()
+
+    def date(self) -> QDate:
+        return QDate(self._date)
+
+    def setDate(self, qdate: QDate) -> None:  # noqa: N802
+        if qdate.isValid():
+            self._date = QDate(qdate)
+            self.display_edit.setText(self._date.toString("dd.MM.yyyy"))
+        else:
+            self._date = QDate()
+            self.display_edit.clear()
+        self.dateChanged.emit(self.date())
+
+    def open_calendar(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle(t("preorders.dlg.date_dlg_title"))
+        dlg.setModal(True)
+        lay = QVBoxLayout(dlg)
+
+        cal = QCalendarWidget(dlg)
+        cal.setGridVisible(True)
+        cal.setSelectedDate(self._date if self._date.isValid() else QDate.currentDate())
+        cal.clicked.connect(lambda qd: (self.setDate(qd), dlg.accept()))
+        lay.addWidget(cal)
+
+        btns = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dlg
+        )
+        btns.button(QDialogButtonBox.StandardButton.Ok).setText(t("common.apply"))
+        btns.button(QDialogButtonBox.StandardButton.Cancel).setText(t("common.cancel"))
+        btns.accepted.connect(lambda: (self.setDate(cal.selectedDate()), dlg.accept()))
+        btns.rejected.connect(dlg.reject)
+        lay.addWidget(btns)
+        dlg.exec()
 
 
 class PreOrderDialog(QDialog):
@@ -79,11 +155,6 @@ class PreOrderDialog(QDialog):
         self.setWindowTitle(t("preorders.dlg.edit") if order else t("preorders.dlg.new"))
         self.setMinimumWidth(560)
 
-        address_suggestions = sorted({c.formatted_address for c in contacts if c.formatted_address})
-        passenger_suggestions = sorted(
-            {c.display_name for c in contacts if c.display_name and c.display_name != "(Unnamed)"}
-        )
-
         layout = QVBoxLayout(self)
 
         # Quick fill from Ride Template
@@ -104,20 +175,17 @@ class PreOrderDialog(QDialog):
 
         form = QFormLayout()
 
-        # Pickup Date (calendar + Today/Tomorrow shortcuts) & intuitive TimePickerWidget
+        # Pickup Date (starts unset on new pre-orders so driver picks explicitly) & TimePickerWidget
         if order is not None and order.pickup_time > 0:
             init_dt = datetime.fromtimestamp(order.pickup_time / 1000.0)
-            init_date = init_dt.date()
-            init_qtime = QTime(init_dt.hour, init_dt.minute)
+            init_qdate: QDate | None = QDate(init_dt.year, init_dt.month, init_dt.day)
+            init_qtime: QTime | None = QTime(init_dt.hour, init_dt.minute)
         else:
-            init_date = date.today() + timedelta(days=1)
-            init_qtime = QTime(8, 0)
+            init_qdate = None
+            init_qtime = None
 
         date_row = QHBoxLayout()
-        self.date_edit = QDateEdit()
-        self.date_edit.setCalendarPopup(True)
-        self.date_edit.setDisplayFormat("dd.MM.yyyy")
-        self.date_edit.setDate(QDate(init_date.year, init_date.month, init_date.day))
+        self.date_edit = NullableDateEdit(initial=init_qdate, parent=self)
 
         today_btn = QPushButton(t("common.today"))
         today_btn.clicked.connect(lambda: self._set_pickup_day_offset(0))
@@ -129,12 +197,16 @@ class PreOrderDialog(QDialog):
         date_row.addWidget(tmrw_btn)
         form.addRow(t("preorders.dlg.pickup_date"), date_row)
 
-        self.time_picker = TimePickerWidget(initial=init_qtime, parent=self)
+        self.time_picker = TimePickerWidget(
+            initial=init_qtime,
+            parent=self,
+            allow_empty=(order is None),
+        )
         form.addRow(t("preorders.dlg.pickup_time"), self.time_picker)
 
         self.passenger_edit = QLineEdit(order.passenger if order else "")
         self.passenger_edit.setPlaceholderText(t("preorders.dlg.passenger_ph"))
-        self._attach_completer(self.passenger_edit, passenger_suggestions)
+        attach_passenger_completer(self.passenger_edit, contacts)
         form.addRow(t("preorders.dlg.passenger"), self.passenger_edit)
 
         self.phone_edit = QLineEdit(order.phone if order else "")
@@ -147,18 +219,26 @@ class PreOrderDialog(QDialog):
 
         start_row = QHBoxLayout()
         self.start_edit = QLineEdit(order.start_address if order else "")
-        self._attach_completer(self.start_edit, address_suggestions)
+        attach_address_completer(
+            self.start_edit,
+            contacts,
+            on_contact_picked=self._maybe_fill_passenger,
+        )
         pick_start_btn = QPushButton(t("common.pick"))
-        pick_start_btn.clicked.connect(lambda: self._pick_contact_into(self.start_edit))
+        pick_start_btn.clicked.connect(
+            lambda: self._pick_contact_into(self.start_edit, fill_passenger=True)
+        )
         start_row.addWidget(self.start_edit, 1)
         start_row.addWidget(pick_start_btn)
         form.addRow(t("preorders.dlg.start"), start_row)
 
         dest_row = QHBoxLayout()
         self.dest_edit = QLineEdit(order.destination_address if order else "")
-        self._attach_completer(self.dest_edit, address_suggestions)
+        attach_address_completer(self.dest_edit, contacts)
         pick_dest_btn = QPushButton(t("common.pick"))
-        pick_dest_btn.clicked.connect(lambda: self._pick_contact_into(self.dest_edit))
+        pick_dest_btn.clicked.connect(
+            lambda: self._pick_contact_into(self.dest_edit, fill_passenger=False)
+        )
         dest_row.addWidget(self.dest_edit, 1)
         dest_row.addWidget(pick_dest_btn)
         form.addRow(t("preorders.dlg.dest"), dest_row)
@@ -238,14 +318,9 @@ class PreOrderDialog(QDialog):
 
         self.passenger_edit.setFocus()
 
-    @staticmethod
-    def _attach_completer(line_edit: QLineEdit, values: list[str]) -> None:
-        if not values:
-            return
-        completer = QCompleter(values, line_edit)
-        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        completer.setFilterMode(Qt.MatchFlag.MatchContains)
-        line_edit.setCompleter(completer)
+    def _maybe_fill_passenger(self, contact: Address) -> None:
+        if not self.passenger_edit.text().strip() and contact.display_name != "(Unnamed)":
+            self.passenger_edit.setText(contact.display_name)
 
     def _apply_selected_template(self) -> None:
         if self.tpl_combo is None:
@@ -268,32 +343,50 @@ class PreOrderDialog(QDialog):
         if idx >= 0:
             self.payment_combo.setCurrentIndex(idx)
 
-    def _pick_contact_into(self, target_edit: QLineEdit) -> None:
-        if not self._contacts:
-            QMessageBox.information(
-                self, t("templates.no_contacts_title"), t("templates.no_contacts_msg")
-            )
-            return
-        labels = [
-            f"{c.display_name} — {c.formatted_address}" if c.formatted_address else c.display_name
-            for c in self._contacts
-        ]
-        chosen, ok = QInputDialog.getItem(
-            self, t("templates.pick_contact_title"), t("templates.pick_contact_label"), labels, 0, False
+    def _pick_contact_into(self, target_edit: QLineEdit, fill_passenger: bool = True) -> None:
+        contact = pick_contact_dialog(
+            self._contacts,
+            parent=self,
+            initial_query=target_edit.text(),
         )
-        if not ok or chosen not in labels:
+        if contact is None:
             return
-        contact = self._contacts[labels.index(chosen)]
         if contact.formatted_address:
             target_edit.setText(contact.formatted_address)
-        if not self.passenger_edit.text().strip() and contact.display_name != "(Unnamed)":
-            self.passenger_edit.setText(contact.display_name)
+        if fill_passenger:
+            self._maybe_fill_passenger(contact)
 
     def _set_pickup_day_offset(self, days: int) -> None:
         d = date.today() + timedelta(days=days)
         self.date_edit.setDate(QDate(d.year, d.month, d.day))
 
     def _on_accept(self) -> None:
+        has_date = self.date_edit.has_date()
+        has_time = self.time_picker.has_time()
+        if not has_date and not has_time:
+            QMessageBox.warning(
+                self,
+                t("preorders.dlg.missing_dt_title"),
+                t("preorders.dlg.missing_both_msg"),
+            )
+            self.date_edit.cal_btn.setFocus()
+            return
+        if not has_date:
+            QMessageBox.warning(
+                self,
+                t("preorders.dlg.missing_dt_title"),
+                t("preorders.dlg.missing_date_msg"),
+            )
+            self.date_edit.cal_btn.setFocus()
+            return
+        if not has_time:
+            QMessageBox.warning(
+                self,
+                t("preorders.dlg.missing_dt_title"),
+                t("preorders.dlg.missing_time_msg"),
+            )
+            self.time_picker.pick_btn.setFocus()
+            return
         if not any(
             f.text().strip() for f in (self.passenger_edit, self.start_edit, self.dest_edit)
         ):
