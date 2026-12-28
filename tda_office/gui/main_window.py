@@ -433,8 +433,12 @@ class MainWindow(QMainWindow):
 
         self.contacts_view = ContactsView(self.db, self)
         self.templates_view = TemplatesView(self.db, self)
-        self.preorders_view = PreOrdersView(self.db, self.current_user, self)
-        self.shifts_view = ShiftsView(self.db, self.current_user, self)
+        self.preorders_view = PreOrdersView(
+            self.db, self.current_user, config_path=self.config_path, parent=self
+        )
+        self.shifts_view = ShiftsView(
+            self.db, self.current_user, config_path=self.config_path, parent=self
+        )
 
         if self.current_user.is_admin:
             self.admin_view = AdminView(

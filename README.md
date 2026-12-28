@@ -4,10 +4,10 @@ Native Linux (KDE Plasma 6 / Wayland, Python 3 + Qt 6) PC Office Companion for *
 
 Designed for taxi and private-hire drivers to manage shared contacts, ride templates, pre-orders, shift corrections, and printable A4 reports comfortably on a desktop PC, syncing directly with **TD-Assist** over local home/office Wi-Fi without any cloud service.
 
-## Features (v0.5.0)
+## Features (v0.6.0)
 
 * **Multi-User Roles (Admin & Driver):**
-  * **Admin (Superuser):** Manages Employees, Driver logins, Allowed TD-Assist Devices (with 1-button Wi-Fi LAN discovery & single-use pairing), Office Settings, and SQLite Backups under **Administration**.
+  * **Admin (Superuser):** Manages Employees, Driver logins, Allowed TD-Assist Devices (with 1-button Wi-Fi LAN discovery & single-use pairing), Office Settings (including custom PDF viewer & default PDF output folder), and SQLite Backups under **Administration**.
   * **Driver:** Sees their own shifts, reports, and driver-scoped pre-orders, plus shared Contacts & Ride Templates, with a live device connection indicator in the toolbar.
   * **Top-Right Account Menu:** Live English / German language switching, self-service password change, and Log Out / Switch User.
 * **Two-Way Local Wi-Fi Sync (`SYNC-CONTRACT.md` v1):**
@@ -18,7 +18,7 @@ Designed for taxi and private-hire drivers to manage shared contacts, ride templ
   * Export clean A4 printable Pre-Orders schedules to PDF.
 * **Shifts Review, Editing & A4 Shift Report PDF (*Schichtabrechnung*):**
   * Automatic counter & revenue plausibility checks, Invoice fare handling (`paidPrice = 0.0`, co-pays tracked separately as `deposit`), human-readable durations (`Std. / Min.` / `h / min`).
-  * Full editing of shift counters, events, and explicit **Customer Wait Stops (`waitStops`)** (start/end time, duration, location), plus Disqualify with mandatory reason, Reset to Raw phone snapshot, and `isSent` lock.
+  * Full editing of shift counters, events, and explicit **Waittime Stops (`waitStops`)** (start/end time, duration, location), **Split Shift** (with midpoint counter division for forgotten end-shifts), Disqualify with mandatory reason, Reset to Raw phone snapshot, and `isSent` lock.
   * Paginated A4 **Shift Report PDF** with repeated headers (`Seite k / N`), vehicle/taximeter counters, ride distances, customer wait stops, and pinned page/grand totals.
 * **XDG-Compliant & Immutable-OS Safe:**
   * SQLite DB & backups: `~/.local/share/tda-office/`
@@ -56,7 +56,7 @@ PYTHON_BIN=.venv-build/bin/python bash packaging/build_appimage.sh
 
 To publish a release for automatic updates via [`appima`](https://github.com/hagdervriese/appima):
 
-1. Tag and push the release version (e.g. `v0.5.0`).
+1. Tag and push the release version (e.g. `v0.6.0`).
 2. Create a GitHub Release for that tag and attach `dist/tda-office-<version>-x86_64.AppImage` and `dist/SHA256SUMS`.
 3. `appima` will automatically detect new versions, verify SHA-256, extract the SVG icon, and update in place.
 

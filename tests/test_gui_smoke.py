@@ -78,14 +78,51 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(win.admin_view.dev_table.rowCount(), 1)
 
         # Office Settings live inside Administration -> Office Settings & Backup
+        pdf_out_dir = Path(self.tmp.name) / "pdfs"
+        pdf_out_dir.mkdir()
         win.admin_view.timeout_spin.setValue(25)
         win.admin_view.max_backups_spin.setValue(15)
+        win.admin_view.pdf_viewer_edit.setText("flatpak run org.kde.okular")
+        win.admin_view.pdf_dir_edit.setText(str(pdf_out_dir))
         win.admin_view._save_office_settings()
         saved_cfg = load_config(self.cfg_path)
         self.assertEqual(saved_cfg.timeout_seconds, 25)
         self.assertEqual(saved_cfg.max_backups, 15)
+        self.assertEqual(saved_cfg.pdf_viewer, "flatpak run org.kde.okular")
+        self.assertEqual(saved_cfg.pdf_output_dir, str(pdf_out_dir))
         self.assertEqual(win.config.timeout_seconds, 25)
+        self.assertEqual(win.config.pdf_viewer, "flatpak run org.kde.okular")
+        self.assertEqual(win.config.pdf_output_dir, str(pdf_out_dir))
         win.close()
+
+        # Verify PDF viewer command resolution, PDF output dir & AppImage environment sanitization
+        from tda_office.core.config import (
+            build_clean_subprocess_env,
+            resolve_pdf_output_dir,
+            resolve_pdf_viewer_command,
+        )
+
+        self.assertEqual(resolve_pdf_output_dir(str(pdf_out_dir)), pdf_out_dir)
+
+        pdf_p = Path("/tmp/report.pdf")
+        self.assertEqual(
+            resolve_pdf_viewer_command(pdf_p, "flatpak run org.kde.okular"),
+            ["flatpak", "run", "org.kde.okular", "/tmp/report.pdf"],
+        )
+        self.assertEqual(
+            resolve_pdf_viewer_command(pdf_p, "okular"),
+            ["okular", "/tmp/report.pdf"],
+        )
+        cleaned = build_clean_subprocess_env(
+            {
+                "APPDIR": "/tmp/.mount_tda123",
+                "LD_LIBRARY_PATH": "/tmp/.mount_tda123/usr/lib:/usr/local/lib",
+                "QT_PLUGIN_PATH": "/tmp/.mount_tda123/usr/lib/plugins",
+                "PATH": "/usr/bin",
+            }
+        )
+        self.assertEqual(cleaned.get("LD_LIBRARY_PATH"), "/usr/local/lib")
+        self.assertNotIn("QT_PLUGIN_PATH", cleaned)
 
     def test_driver_mode_window_shared_directory_and_indicator(self) -> None:
         self.db.save_address(
@@ -166,9 +203,30 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertEqual(d_dlg.build_device().device_id, "dev-uuid-112")
         d_dlg.close()
 
-        l_dlg = LoginDialog(self.db)
+        l_dlg = LoginDialog(self.db, config_path=self.cfg_path)
         self.assertEqual(l_dlg.user_combo.count(), 2)
+        # Log in as driver 'hans' -> remembers last_username in config.json
+        l_dlg.user_combo.setCurrentIndex(l_dlg.user_combo.findData("hans"))
+        l_dlg.password_edit.setText("driver123")
+        l_dlg._on_login()
+        self.assertIsNotNone(l_dlg.authenticated_user)
+        self.assertEqual(load_config(self.cfg_path).last_username, "hans")
         l_dlg.close()
+
+        # Reopening LoginDialog automatically preselects 'hans'
+        l_dlg2 = LoginDialog(self.db, config_path=self.cfg_path)
+        self.assertEqual(l_dlg2.user_combo.currentData(), "hans")
+        # Switching to 'admin' updates last_username
+        l_dlg2.user_combo.setCurrentIndex(l_dlg2.user_combo.findData("admin"))
+        l_dlg2.password_edit.setText("admin123")
+        l_dlg2._on_login()
+        self.assertEqual(load_config(self.cfg_path).last_username, "admin")
+        l_dlg2.close()
+
+        # Reopening now preselects 'admin'
+        l_dlg3 = LoginDialog(self.db, config_path=self.cfg_path)
+        self.assertEqual(l_dlg3.user_combo.currentData(), "admin")
+        l_dlg3.close()
 
         s_dlg = AdminSetupDialog(self.db)
         s_dlg.close()

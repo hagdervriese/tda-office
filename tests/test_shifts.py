@@ -35,7 +35,13 @@ from tda_office.core.shift_report_pdf import (
 )
 from tda_office.core.sync_client import TdaSyncClient
 from tda_office.gui.main_window import MainWindow
-from tda_office.gui.shifts_view import EditShiftDialog, ShiftEventDialog, WaitStopDialog
+from tda_office.gui.shifts_view import (
+    EditShiftDialog,
+    ShiftEventDialog,
+    SplitShiftDialog,
+    WaitStopDialog,
+    suggest_split_index,
+)
 
 
 def _sample_shift(shift_uuid: str = "sh-uuid-1", updated_at: int = 1000) -> Shift:
@@ -547,24 +553,128 @@ class ShiftsTests(unittest.TestCase):
         self.assertEqual(len(built_ev.ride_data.wait_stops), 2)
         self.assertEqual(built_ev.ride_data.wait_stops[1].location, "Praxis Dr. Meyer")
 
-        # 4. Shift Report PDF renders explicit Customer Wait Stops cleanly (German)
+        # 4. Shift Report PDF renders explicit Waittime Stops cleanly (German)
         set_language("de")
         loaded.events[0] = built_ev
         entries = build_report_entries(loaded)
         ride_subs = entries[1].sublines
         self.assertTrue(
-            any("Kundenwartezeit: 14:25–14:41 (16 Min.) · Apotheke am Markt, Musterstadt" in s for s in ride_subs),
+            any("Wartezeit: 14:25–14:41 (16 Min.) · Apotheke am Markt, Musterstadt" in s for s in ride_subs),
             ride_subs,
         )
         self.assertTrue(
-            any("Kundenwartezeit: 15:00–15:12 (12 Min.) · Praxis Dr. Meyer" in s for s in ride_subs),
+            any("Wartezeit: 15:00–15:12 (12 Min.) · Praxis Dr. Meyer" in s for s in ride_subs),
             ride_subs,
         )
-        # Should NOT duplicate generic "Wartezeit:" when explicit waitStops are present
-        self.assertFalse(any(s.startswith("Wartezeit:") for s in ride_subs), ride_subs)
+        # Should NOT duplicate generic "Wartezeit:" when explicit waitStops are present (exact 2 lines)
+        self.assertEqual(len([s for s in ride_subs if s.startswith("Wartezeit:")]), 2, ride_subs)
         pdf_ws = self.root / "shift_ws.pdf"
         export_shift_report_pdf(pdf_ws, loaded)
         self.assertTrue(pdf_ws.read_bytes().startswith(b"%PDF-"))
+
+    def test_split_overlong_multiday_shift(self) -> None:
+        dev1 = self.db.save_device(
+            PairedDevice(
+                device_id="dev-split",
+                device_name="Phone Split",
+                last_host="127.0.0.1",
+                port=8080,
+                sync_token="tok-split",
+                employee_uuid=self.emp1.uuid,
+            )
+        )
+        # Simulate a forgotten-end-shift spanning Dec 23 06:00 -> Dec 25 11:00 (53 hours)
+        d1_start = int(datetime(2026, 12, 23, 6, 0).timestamp() * 1000)
+        d1_ev1_s = int(datetime(2026, 12, 23, 7, 0).timestamp() * 1000)
+        d1_ev1_e = int(datetime(2026, 12, 23, 7, 30).timestamp() * 1000)
+        d1_ev2_s = int(datetime(2026, 12, 23, 15, 0).timestamp() * 1000)
+        d1_ev2_e = int(datetime(2026, 12, 23, 16, 15).timestamp() * 1000)
+
+        d2_ev3_s = int(datetime(2026, 12, 25, 7, 45).timestamp() * 1000)
+        d2_ev3_e = int(datetime(2026, 12, 25, 8, 20).timestamp() * 1000)
+        d2_ev4_s = int(datetime(2026, 12, 25, 10, 0).timestamp() * 1000)
+        d2_ev4_e = int(datetime(2026, 12, 25, 10, 40).timestamp() * 1000)
+        d2_end = int(datetime(2026, 12, 25, 11, 0).timestamp() * 1000)
+
+        monster = Shift(
+            uuid="sh-53h",
+            start_time=d1_start,
+            end_time=d2_end,
+            company_name="Taxi Muster GmbH",
+            driver_name="Mustermann, Max",
+            driver_id="112",
+            vehicle_number="AA XX 111",
+            vehicle_counter_start=274000.0,
+            vehicle_counter_end=274500.0,
+            clock_counter_start=0.0,
+            clock_counter_end=0.0,  # unused -> must stay 0.0!
+            clock_counter_used_start=100.0,
+            clock_counter_used_end=150.4,
+            rides_counter_start=10,
+            rides_counter_end=15,
+            price_counter_start=1000.00,
+            price_counter_end=1350.50,
+            events=[
+                ShiftEvent(uuid="ev-1", shift_uuid="sh-53h", type="TAXI", start_time=d1_ev1_s, end_time=d1_ev1_e, ride_data=RideData(passenger="Day1 A")),
+                ShiftEvent(uuid="ev-2", shift_uuid="sh-53h", type="TAXI", start_time=d1_ev2_s, end_time=d1_ev2_e, ride_data=RideData(passenger="Day1 B")),
+                ShiftEvent(uuid="ev-3", shift_uuid="sh-53h", type="TAXI", start_time=d2_ev3_s, end_time=d2_ev3_e, ride_data=RideData(passenger="Day2 C")),
+                ShiftEvent(uuid="ev-4", shift_uuid="sh-53h", type="TAXI", start_time=d2_ev4_s, end_time=d2_ev4_e, ride_data=RideData(passenger="Day2 D")),
+            ],
+        )
+        self.db.import_shifts_for_device(dev1.uuid, self.emp1.uuid, dev1.device_id, [monster], 1000)
+        loaded = self.db.get_shift_with_events("sh-53h")
+        assert loaded is not None
+
+        # Auto-suggestion picks index 2 (first event on Dec 25)
+        self.assertEqual(suggest_split_index(loaded.events), 2)
+        dlg = SplitShiftDialog(loaded)
+        self.assertEqual(dlg.split_event_uuid(), "ev-3")
+        self.assertEqual(dlg.shift1_end_ms(), d1_ev2_e)
+        self.assertEqual(dlg.shift2_start_ms(), d2_ev3_s)
+
+        s1, s2 = self.db.split_shift(
+            loaded.uuid,
+            split_event_uuid=dlg.split_event_uuid(),
+            shift1_end_time=dlg.shift1_end_ms(),
+            shift2_start_time=dlg.shift2_start_ms(),
+        )
+        dlg.close()
+
+        # Verify Shift 1 & Shift 2 structure
+        self.assertEqual(s1.uuid, "sh-53h")
+        self.assertNotEqual(s2.uuid, "sh-53h")
+        self.assertEqual(s1.status, "REVIEWED")
+        self.assertEqual(s2.status, "REVIEWED")
+        self.assertEqual(len(s1.events), 2)
+        self.assertEqual(len(s2.events), 2)
+        self.assertEqual(s1.end_time, d1_ev2_e)
+        self.assertEqual(s2.start_time, d2_ev3_s)
+        self.assertEqual(s2.end_time, d2_end)
+
+        # Midpoint counters split mathematically in half (unused 0/0 stays 0.0)
+        self.assertAlmostEqual(s1.vehicle_counter_start, 274000.0)
+        self.assertAlmostEqual(s1.vehicle_counter_end, 274250.0)
+        self.assertAlmostEqual(s2.vehicle_counter_start, 274250.0)
+        self.assertAlmostEqual(s2.vehicle_counter_end, 274500.0)
+        self.assertAlmostEqual(s1.clock_counter_end, 0.0)
+        self.assertAlmostEqual(s2.clock_counter_start, 0.0)
+        self.assertAlmostEqual(s1.clock_counter_used_end, 125.2)
+        self.assertAlmostEqual(s2.clock_counter_used_start, 125.2)
+        self.assertEqual(s1.rides_counter_end, 12)
+        self.assertEqual(s2.rides_counter_start, 12)
+        self.assertAlmostEqual(s1.price_counter_end, 1175.25)
+        self.assertAlmostEqual(s2.price_counter_start, 1175.25)
+
+        # Future phone sync must NOT resurrect or overwrite the split Shift 1
+        _imp, _upd, skipped = self.db.import_shifts_for_device(
+            dev1.uuid, self.emp1.uuid, dev1.device_id, [monster], 2000
+        )
+        self.assertEqual(skipped, 1)
+
+        # Locked (is_sent) shift cannot be split
+        self.db.mark_shift_sent(s2.uuid)
+        with self.assertRaises(ValueError):
+            self.db.split_shift(s2.uuid, s2.events[1].uuid, s2.events[0].end_time, s2.events[1].start_time)
 
 
 if __name__ == "__main__":

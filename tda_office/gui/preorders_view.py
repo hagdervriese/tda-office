@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tda_office.core.config import load_config, open_pdf_file, resolve_pdf_output_dir
 from tda_office.core.database import TdaDatabase
 from tda_office.core.i18n import (
     label_payment,
@@ -448,10 +449,18 @@ class PreOrdersView(QWidget):
         "Notes",
     )
 
-    def __init__(self, db: TdaDatabase, current_user: UserAccount, parent=None) -> None:
+    def __init__(
+        self,
+        db: TdaDatabase,
+        current_user: UserAccount,
+        parent=None,
+        *,
+        config_path: Path | None = None,
+    ) -> None:
         super().__init__(parent)
         self.db = db
         self.current_user = current_user
+        self._config_path = config_path
         self._items: list[PreOrder] = []
 
         layout = QVBoxLayout(self)
@@ -787,8 +796,8 @@ class PreOrdersView(QWidget):
 
     def export_pdf(self) -> None:
         d_from, d_to = self.selected_date_range()
-        docs_dir = Path.home() / "Documents"
-        default_dir = docs_dir if docs_dir.is_dir() else Path.home()
+        cfg = load_config(self._config_path)
+        default_dir = resolve_pdf_output_dir(cfg.pdf_output_dir)
         if d_from == d_to:
             default_name = f"PreOrders_{d_from.isoformat()}.pdf"
         else:
@@ -837,4 +846,11 @@ class PreOrdersView(QWidget):
             t("preorders.pdf.done_msg", n=len(self._items), path=out_path),
         )
         if answer == QMessageBox.StandardButton.Yes:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_path)))
+            cfg = load_config(self._config_path)
+            ok, err = open_pdf_file(out_path, cfg.pdf_viewer)
+            if not ok:
+                QMessageBox.warning(
+                    self,
+                    t("pdf.open_failed_title"),
+                    t("pdf.open_failed_msg", err=err),
+                )

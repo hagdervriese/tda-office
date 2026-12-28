@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -921,6 +922,26 @@ class AdminView(QWidget):
         self.max_backups_spin.setValue(int(cfg.max_backups))
         form.addRow(t("settings.max_backups"), self.max_backups_spin)
 
+        pdf_row = QHBoxLayout()
+        self.pdf_viewer_edit = QLineEdit(cfg.pdf_viewer, settings_group)
+        self.pdf_viewer_edit.setPlaceholderText(t("settings.pdf_viewer_ph"))
+        self.pdf_viewer_edit.setClearButtonEnabled(True)
+        self.pdf_browse_btn = QPushButton(t("settings.pdf_browse"), settings_group)
+        self.pdf_browse_btn.clicked.connect(self._browse_pdf_viewer)
+        pdf_row.addWidget(self.pdf_viewer_edit, 1)
+        pdf_row.addWidget(self.pdf_browse_btn)
+        form.addRow(t("settings.pdf_viewer"), pdf_row)
+
+        pdf_dir_row = QHBoxLayout()
+        self.pdf_dir_edit = QLineEdit(cfg.pdf_output_dir, settings_group)
+        self.pdf_dir_edit.setPlaceholderText(t("settings.pdf_dir_ph"))
+        self.pdf_dir_edit.setClearButtonEnabled(True)
+        self.pdf_dir_browse_btn = QPushButton(t("settings.pdf_browse"), settings_group)
+        self.pdf_dir_browse_btn.clicked.connect(self._browse_pdf_dir)
+        pdf_dir_row.addWidget(self.pdf_dir_edit, 1)
+        pdf_dir_row.addWidget(self.pdf_dir_browse_btn)
+        form.addRow(t("settings.pdf_dir"), pdf_dir_row)
+
         s_layout.addLayout(form)
 
         save_row = QHBoxLayout()
@@ -962,6 +983,32 @@ class AdminView(QWidget):
         layout.addStretch(1)
         return page
 
+    def _browse_pdf_viewer(self) -> None:
+        start_dir = "/usr/bin"
+        cur = self.pdf_viewer_edit.text().strip()
+        if cur:
+            p = Path(cur).expanduser()
+            if p.parent.is_dir():
+                start_dir = str(p.parent)
+        chosen, _ = QFileDialog.getOpenFileName(
+            self,
+            t("settings.pdf_browse_title"),
+            start_dir,
+        )
+        if chosen:
+            self.pdf_viewer_edit.setText(chosen)
+
+    def _browse_pdf_dir(self) -> None:
+        cur = self.pdf_dir_edit.text().strip()
+        start_dir = str(Path(cur).expanduser()) if cur and Path(cur).expanduser().is_dir() else str(Path.home())
+        chosen = QFileDialog.getExistingDirectory(
+            self,
+            t("settings.pdf_dir_browse_title"),
+            start_dir,
+        )
+        if chosen:
+            self.pdf_dir_edit.setText(chosen)
+
     def _save_office_settings(self) -> None:
         base = load_config(self._config_path)
         updated = AppConfig(
@@ -972,6 +1019,9 @@ class AdminView(QWidget):
             backup_before_sync=self.backup_check.isChecked(),
             max_backups=self.max_backups_spin.value(),
             language=base.language,
+            last_username=base.last_username,
+            pdf_viewer=self.pdf_viewer_edit.text().strip(),
+            pdf_output_dir=self.pdf_dir_edit.text().strip(),
         )
         save_config(updated, self._config_path)
         self._legacy_config = updated

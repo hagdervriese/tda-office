@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tda_office.core.config import load_config, open_pdf_file, resolve_pdf_output_dir
 from tda_office.core.database import TdaDatabase
 from tda_office.core.i18n import (
     format_duration,
@@ -760,15 +761,238 @@ class ShiftEventDialog(QDialog):
 
 
 # ======================================================================
+# Split Shift Dialog (for forgotten End-Shift spanning multiple days)
+# ======================================================================
+def suggest_split_index(events: list[ShiftEvent]) -> int:
+    """Suggest the most natural index where Shift 2 starts (date jump / largest gap)."""
+    if len(events) < 2:
+        return 0
+    date_change_candidates: list[tuple[int, int]] = []
+    best_gap_idx = 1
+    best_gap_ms = -1
+    for i in range(1, len(events)):
+        prev_ev = events[i - 1]
+        cur_ev = events[i]
+        gap_ms = cur_ev.start_time - prev_ev.end_time
+        if gap_ms > best_gap_ms:
+            best_gap_ms = gap_ms
+            best_gap_idx = i
+        d_prev = datetime.fromtimestamp(prev_ev.start_time / 1000.0).date()
+        d_cur = datetime.fromtimestamp(cur_ev.start_time / 1000.0).date()
+        if d_cur > d_prev:
+            date_change_candidates.append((gap_ms, i))
+
+    if date_change_candidates:
+        date_change_candidates.sort(key=lambda pair: (-pair[0], pair[1]))
+        return date_change_candidates[0][1]
+    return best_gap_idx
+
+
+class SplitShiftDialog(QDialog):
+    """Interactive dialog to split one overlong Shift into two logical shifts."""
+
+    def __init__(self, shift: Shift, parent=None) -> None:
+        super().__init__(parent)
+        self._shift = shift
+        self._events = sorted(
+            [e for e in shift.events if e.deleted_at is None],
+            key=lambda e: (e.start_time, e.uuid),
+        )
+        self._split_idx = max(1, suggest_split_index(self._events))
+
+        self.setWindowTitle(t("shifts.split.title"))
+        self.resize(720, 520)
+
+        layout = QVBoxLayout(self)
+
+        intro = QLabel(t("shifts.split.intro"))
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        self.events_table = QTableWidget(len(self._events), 5, self)
+        self.events_table.setHorizontalHeaderLabels(
+            [
+                t("shifts.split.col_part"),
+                t("shifts.split.col_date"),
+                t("shifts.split.col_time"),
+                t("shifts.split.col_type"),
+                t("shifts.split.col_details"),
+            ]
+        )
+        self.events_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.events_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.events_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.events_table.setAlternatingRowColors(True)
+        self.events_table.verticalHeader().setVisible(False)
+        hdr = self.events_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+
+        for r, ev in enumerate(self._events):
+            dt_s = datetime.fromtimestamp(ev.start_time / 1000.0)
+            date_txt = dt_s.strftime("%d.%m.%Y")
+            time_txt = f"{_fmt_time(ev.start_time)}–{_fmt_time(ev.end_time)}"
+            type_txt = label_event_type(ev.type)
+            if ev.type == "TAXI" and ev.ride_data is not None:
+                rd = ev.ride_data
+                who = rd.passenger.strip() or t("shifts.ev.walkin")
+                route = f"{rd.start.strip() or '—'} → {rd.destination.strip() or '—'}"
+                detail_txt = f"{who}  ·  {route}"
+            else:
+                dur = format_duration(max(0, ev.end_time - ev.start_time))
+                detail_txt = f"{dur}  {ev.note.strip()}".strip()
+
+            self.events_table.setItem(r, 0, QTableWidgetItem(""))
+            self.events_table.setItem(r, 1, QTableWidgetItem(date_txt))
+            self.events_table.setItem(r, 2, QTableWidgetItem(time_txt))
+            self.events_table.setItem(r, 3, QTableWidgetItem(type_txt))
+            self.events_table.setItem(r, 4, QTableWidgetItem(detail_txt))
+
+        self.events_table.cellClicked.connect(self._on_row_clicked)
+        layout.addWidget(self.events_table, 1)
+
+        # Editable Shift 1 End & Shift 2 Start boundary timestamps
+        bounds_form = QFormLayout()
+
+        s1_row = QHBoxLayout()
+        self.s1_end_date = QDateEdit(self)
+        self.s1_end_date.setCalendarPopup(True)
+        self.s1_end_date.setDisplayFormat("dd.MM.yyyy")
+        self.s1_end_time = TimePickerWidget(parent=self)
+        self.s1_end_date.dateChanged.connect(self._update_summary_label)
+        self.s1_end_time.timeChanged.connect(self._update_summary_label)
+        s1_row.addWidget(self.s1_end_date)
+        s1_row.addWidget(self.s1_end_time, 1)
+        bounds_form.addRow(t("shifts.split.s1_end"), s1_row)
+
+        s2_row = QHBoxLayout()
+        self.s2_start_date = QDateEdit(self)
+        self.s2_start_date.setCalendarPopup(True)
+        self.s2_start_date.setDisplayFormat("dd.MM.yyyy")
+        self.s2_start_time = TimePickerWidget(parent=self)
+        self.s2_start_date.dateChanged.connect(self._update_summary_label)
+        self.s2_start_time.timeChanged.connect(self._update_summary_label)
+        s2_row.addWidget(self.s2_start_date)
+        s2_row.addWidget(self.s2_start_time, 1)
+        bounds_form.addRow(t("shifts.split.s2_start"), s2_row)
+
+        layout.addLayout(bounds_form)
+
+        self.summary_label = QLabel("", self)
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setStyleSheet("font-weight: bold;")
+        layout.addWidget(self.summary_label)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(t("shifts.split.confirm_btn"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(t("common.cancel"))
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self.set_split_index(self._split_idx)
+
+    def _on_row_clicked(self, row: int, _col: int) -> None:
+        if row <= 0:
+            QMessageBox.information(self, t("shifts.split.title"), t("shifts.split.invalid_row"))
+            self.events_table.selectRow(self._split_idx)
+            return
+        self.set_split_index(row)
+
+    def set_split_index(self, idx: int) -> None:
+        idx = max(1, min(len(self._events) - 1, idx))
+        self._split_idx = idx
+        self.events_table.selectRow(idx)
+
+        for r in range(len(self._events)):
+            is_part2 = r >= idx
+            item = self.events_table.item(r, 0)
+            if item is not None:
+                item.setText(t("shifts.split.part2") if is_part2 else t("shifts.split.part1"))
+                fnt = item.font()
+                fnt.setBold(is_part2)
+                item.setFont(fnt)
+
+        last_s1 = self._events[idx - 1]
+        first_s2 = self._events[idx]
+        dt1 = datetime.fromtimestamp(last_s1.end_time / 1000.0)
+        dt2 = datetime.fromtimestamp(first_s2.start_time / 1000.0)
+
+        self.s1_end_date.blockSignals(True)
+        self.s1_end_date.setDate(QDate(dt1.year, dt1.month, dt1.day))
+        self.s1_end_date.blockSignals(False)
+        self.s1_end_time.setTime(QTime(dt1.hour, dt1.minute))
+
+        self.s2_start_date.blockSignals(True)
+        self.s2_start_date.setDate(QDate(dt2.year, dt2.month, dt2.day))
+        self.s2_start_date.blockSignals(False)
+        self.s2_start_time.setTime(QTime(dt2.hour, dt2.minute))
+
+        self._update_summary_label()
+        self.events_table.viewport().update()
+        QTimer.singleShot(0, self.events_table.viewport().update)
+
+    def _update_summary_label(self) -> None:
+        s1_start_s = datetime.fromtimestamp(self._shift.start_time / 1000.0).strftime("%d.%m. %H:%M")
+        s1_end_s = datetime.fromtimestamp(self.shift1_end_ms() / 1000.0).strftime("%d.%m. %H:%M")
+        s2_start_s = datetime.fromtimestamp(self.shift2_start_ms() / 1000.0).strftime("%d.%m. %H:%M")
+        s2_end_s = (
+            datetime.fromtimestamp(self._shift.end_time / 1000.0).strftime("%d.%m. %H:%M")
+            if self._shift.end_time
+            else "—"
+        )
+        n1 = self._split_idx
+        n2 = len(self._events) - self._split_idx
+        self.summary_label.setText(
+            t(
+                "shifts.split.summary",
+                s1_start=s1_start_s,
+                s1_end=s1_end_s,
+                n1=n1,
+                s2_start=s2_start_s,
+                s2_end=s2_end_s,
+                n2=n2,
+            )
+        )
+
+    def split_event_uuid(self) -> str:
+        return self._events[self._split_idx].uuid
+
+    def shift1_end_ms(self) -> int:
+        qd = self.s1_end_date.date()
+        qt = self.s1_end_time.time()
+        return int(datetime(qd.year(), qd.month(), qd.day(), qt.hour(), qt.minute()).timestamp() * 1000)
+
+    def shift2_start_ms(self) -> int:
+        qd = self.s2_start_date.date()
+        qt = self.s2_start_time.time()
+        return int(datetime(qd.year(), qd.month(), qd.day(), qt.hour(), qt.minute()).timestamp() * 1000)
+
+
+# ======================================================================
 # Main Split-Pane Shifts View
 # ======================================================================
 class ShiftsView(QWidget):
     """Split-pane Shifts viewer & editor scoped per driver (or all drivers for Admin)."""
 
-    def __init__(self, db: TdaDatabase, current_user: UserAccount, parent=None) -> None:
+    def __init__(
+        self,
+        db: TdaDatabase,
+        current_user: UserAccount,
+        parent=None,
+        *,
+        config_path: Path | None = None,
+    ) -> None:
         super().__init__(parent)
         self.db = db
         self.current_user = current_user
+        self._config_path = config_path
         self._shifts: list[Shift] = []
 
         layout = QVBoxLayout(self)
@@ -873,11 +1097,15 @@ class ShiftsView(QWidget):
         self.edit_shift_btn = QPushButton(t("shifts.edit_shift_btn"))
         self.edit_shift_btn.setEnabled(False)
         self.edit_shift_btn.clicked.connect(self.edit_selected_shift)
+        self.split_shift_btn = QPushButton(t("shifts.split_btn"))
+        self.split_shift_btn.setEnabled(False)
+        self.split_shift_btn.clicked.connect(self.split_selected_shift)
         self.reset_raw_btn = QPushButton(t("shifts.reset_raw_btn"))
         self.reset_raw_btn.setEnabled(False)
         self.reset_raw_btn.clicked.connect(self._reset_selected_from_raw)
         hdr_row.addWidget(self.header_label, 1)
         hdr_row.addWidget(self.edit_shift_btn)
+        hdr_row.addWidget(self.split_shift_btn)
         hdr_row.addWidget(self.reset_raw_btn)
         detail_layout.addLayout(hdr_row)
 
@@ -1152,6 +1380,7 @@ class ShiftsView(QWidget):
         self.disqualify_btn.setEnabled(False)
         self.restore_btn.setVisible(False)
         self.edit_shift_btn.setEnabled(False)
+        self.split_shift_btn.setEnabled(False)
         self.reset_raw_btn.setEnabled(False)
         self._update_event_buttons()
 
@@ -1327,6 +1556,7 @@ class ShiftsView(QWidget):
         self.restore_btn.setVisible(is_disq and not shift.is_sent)
         self.restore_btn.setEnabled(is_disq and not shift.is_sent)
         self.edit_shift_btn.setEnabled(mutable)
+        self.split_shift_btn.setEnabled(mutable and len(active_events) >= 2)
         self.reset_raw_btn.setEnabled(not shift.is_sent and bool(shift.raw_json))
         self._update_event_buttons()
         self._flush_tables()
@@ -1339,8 +1569,8 @@ class ShiftsView(QWidget):
         if not sh:
             return
         dt = datetime.fromtimestamp(sh.start_time / 1000.0)
-        docs_dir = Path.home() / "Documents"
-        default_dir = docs_dir if docs_dir.is_dir() else Path.home()
+        cfg = load_config(self._config_path)
+        default_dir = resolve_pdf_output_dir(cfg.pdf_output_dir)
         default_name = f"Schichtabrechnung_{dt.strftime('%Y-%m-%d_%H%M')}.pdf"
 
         chosen_path, _ = QFileDialog.getSaveFileName(
@@ -1366,7 +1596,14 @@ class ShiftsView(QWidget):
             t("shifts.pdf.done_msg", path=out_path),
         )
         if answer == QMessageBox.StandardButton.Yes:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_path)))
+            cfg = load_config(self._config_path)
+            ok, err = open_pdf_file(out_path, cfg.pdf_viewer)
+            if not ok:
+                QMessageBox.warning(
+                    self,
+                    t("pdf.open_failed_title"),
+                    t("pdf.open_failed_msg", err=err),
+                )
 
     def _set_selected_status(self, new_status: str) -> None:
         sh = self._selected_shift()
@@ -1445,6 +1682,33 @@ class ShiftsView(QWidget):
                 QMessageBox.warning(self, t("shifts.locked_error_title"), str(exc))
                 return
             self.refresh()
+
+    def split_selected_shift(self) -> None:
+        sh = self._selected_shift()
+        if not sh or sh.is_sent or sh.status == "DISQUALIFIED":
+            return
+        active = [e for e in sh.events if e.deleted_at is None]
+        if len(active) < 2:
+            return
+        dlg = SplitShiftDialog(sh, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            try:
+                s1, s2 = self.db.split_shift(
+                    sh.uuid,
+                    split_event_uuid=dlg.split_event_uuid(),
+                    shift1_end_time=dlg.shift1_end_ms(),
+                    shift2_start_time=dlg.shift2_start_ms(),
+                )
+            except ValueError as exc:
+                QMessageBox.warning(self, t("shifts.locked_error_title"), str(exc))
+                return
+            self._populate_months()
+            self.refresh()
+            QMessageBox.information(
+                self,
+                t("shifts.split.done_title"),
+                t("shifts.split.done_msg", n1=len(s1.events), n2=len(s2.events)),
+            )
 
     def add_event(self) -> None:
         sh = self._selected_shift()

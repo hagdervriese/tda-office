@@ -1778,6 +1778,174 @@ class TdaDatabase:
                 )
         return True
 
+    @staticmethod
+    def _midpoint_counter(start: float, end: float, decimals: int = 1) -> float:
+        if start == 0.0 and end == 0.0:
+            return 0.0
+        mid = (start + end) / 2.0
+        if decimals == 0 or (
+            decimals == 1
+            and abs(start - round(start)) < 1e-6
+            and abs(end - round(end)) < 1e-6
+        ):
+            return float(round(mid))
+        return round(mid, decimals)
+
+    def split_shift(
+        self,
+        shift_uuid: str,
+        split_event_uuid: str,
+        shift1_end_time: int,
+        shift2_start_time: int,
+    ) -> tuple[Shift, Shift]:
+        """Split one mutable shift into two logical shifts at `split_event_uuid`.
+
+        - Shift 1 keeps the original `shift_uuid` (status='REVIEWED', preventing phone re-sync
+          from re-importing the unsplit shift), keeps start counters, gets midpoint end counters,
+          and keeps all active events before `split_event_uuid`.
+        - Shift 2 is created with a new UUID (status='REVIEWED'), gets midpoint start counters,
+          keeps original end counters, and receives `split_event_uuid` and all later active events
+          (with fresh event UUIDs).
+        """
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM shifts WHERE uuid = ?", (shift_uuid,)).fetchone()
+            if row is None:
+                raise ValueError(f"Shift not found: {shift_uuid}")
+            if bool(row["is_sent"]):
+                raise ValueError("Shift has already been sent to the company and cannot be modified.")
+            if row["status"] == "DISQUALIFIED":
+                raise ValueError("Restore a disqualified shift before splitting it.")
+
+            ev_rows = conn.execute(
+                """
+                SELECT * FROM shift_events
+                WHERE shift_uuid = ? AND deleted_at IS NULL
+                ORDER BY start_time ASC, uuid ASC
+                """,
+                (shift_uuid,),
+            ).fetchall()
+            if len(ev_rows) < 2:
+                raise ValueError("A shift needs at least 2 events to be split.")
+
+            split_idx = next(
+                (i for i, r in enumerate(ev_rows) if r["uuid"] == split_event_uuid), -1
+            )
+            if split_idx <= 0:
+                raise ValueError("Split point must leave at least 1 event in both shifts.")
+
+            mid_veh = self._midpoint_counter(
+                float(row["vehicle_counter_start"]), float(row["vehicle_counter_end"]), 1
+            )
+            mid_clk = self._midpoint_counter(
+                float(row["clock_counter_start"]), float(row["clock_counter_end"]), 1
+            )
+            mid_used = self._midpoint_counter(
+                float(row["clock_counter_used_start"]), float(row["clock_counter_used_end"]), 1
+            )
+            r_start = int(row["rides_counter_start"])
+            r_end = int(row["rides_counter_end"])
+            mid_rides = 0 if (r_start == 0 and r_end == 0) else (r_start + r_end) // 2
+            mid_price = self._midpoint_counter(
+                float(row["price_counter_start"]), float(row["price_counter_end"]), 2
+            )
+
+            ts = now_ms()
+            shift2_uuid = new_uuid()
+
+            # 1. Update Shift 1 (original UUID)
+            conn.execute(
+                """
+                UPDATE shifts
+                SET end_time = ?,
+                    vehicle_counter_end = ?,
+                    clock_counter_end = ?,
+                    clock_counter_used_end = ?,
+                    rides_counter_end = ?,
+                    price_counter_end = ?,
+                    status = 'REVIEWED',
+                    updated_at = ?
+                WHERE uuid = ?
+                """,
+                (
+                    int(shift1_end_time),
+                    mid_veh,
+                    mid_clk,
+                    mid_used,
+                    mid_rides,
+                    mid_price,
+                    ts,
+                    shift_uuid,
+                ),
+            )
+
+            # 2. Insert Shift 2 (new UUID)
+            conn.execute(
+                """
+                INSERT INTO shifts(
+                    uuid, employee_uuid, device_id, start_time, end_time,
+                    company_name, driver_name, driver_id, vehicle_number,
+                    vehicle_counter_start, vehicle_counter_end,
+                    clock_counter_start, clock_counter_end,
+                    clock_counter_used_start, clock_counter_used_end,
+                    rides_counter_start, rides_counter_end,
+                    price_counter_start, price_counter_end,
+                    status, is_sent, sent_at, disqualified_at, disqualified_reason,
+                    raw_json, updated_at, deleted_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REVIEWED', 0, NULL, NULL, '', NULL, ?, NULL)
+                """,
+                (
+                    shift2_uuid,
+                    row["employee_uuid"],
+                    row["device_id"],
+                    int(shift2_start_time),
+                    int(row["end_time"]) if row["end_time"] is not None else None,
+                    row["company_name"],
+                    row["driver_name"],
+                    row["driver_id"],
+                    row["vehicle_number"],
+                    mid_veh,
+                    float(row["vehicle_counter_end"]),
+                    mid_clk,
+                    float(row["clock_counter_end"]),
+                    mid_used,
+                    float(row["clock_counter_used_end"]),
+                    mid_rides,
+                    r_end,
+                    mid_price,
+                    float(row["price_counter_end"]),
+                    ts,
+                ),
+            )
+
+            # 3. Move events [split_idx:] to Shift 2 (with fresh UUIDs)
+            moved_rows = ev_rows[split_idx:]
+            for ev_row in moved_rows:
+                conn.execute("DELETE FROM shift_events WHERE uuid = ?", (ev_row["uuid"],))
+                conn.execute(
+                    """
+                    INSERT INTO shift_events(
+                        uuid, shift_uuid, type, start_time, end_time,
+                        distance_meters, note, ride_data_json, updated_at, deleted_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                    """,
+                    (
+                        new_uuid(),
+                        shift2_uuid,
+                        ev_row["type"],
+                        int(ev_row["start_time"]),
+                        int(ev_row["end_time"]),
+                        float(ev_row["distance_meters"]),
+                        ev_row["note"],
+                        ev_row["ride_data_json"],
+                        ts,
+                    ),
+                )
+
+        s1 = self.get_shift_with_events(shift_uuid)
+        s2 = self.get_shift_with_events(shift2_uuid)
+        assert s1 is not None and s2 is not None
+        return s1, s2
+
     def import_shifts_for_device(
         self,
         device_uuid: str,

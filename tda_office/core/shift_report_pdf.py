@@ -193,8 +193,8 @@ def _estimate_entry_mm(entry: ReportEntry) -> float:
 
 def paginate_shift_entries(
     entries: list[ReportEntry],
-    first_page_body_mm: float = 158.0,
-    next_page_body_mm: float = 198.0,
+    first_page_body_mm: float = 168.0,
+    next_page_body_mm: float = 208.0,
 ) -> list[ReportPage]:
     """Split entries cleanly across A4 pages based on available vertical space."""
     if not entries:
@@ -362,32 +362,25 @@ def export_shift_report_pdf(output_path: Path, shift: Shift) -> Path:
             painter.drawLine(int(0), int(y), int(w), int(y))
             y += mm(3.0)
 
-            # Meta rows: Firma, Fahrer, Fahrzeug
+            # Single-line metadata: Company - Driver: <driver> - Vehicle: <plate>
+            company_str = shift.company_name.strip() or "—"
             driver_str = " ".join(
                 p for p in (shift.driver_id.strip(), shift.driver_name.strip()) if p
             ) or "—"
-            meta_rows = [
-                (t("pdf.shift.company"), shift.company_name.strip() or "—"),
-                (t("pdf.shift.driver"), driver_str),
-                (t("pdf.shift.vehicle"), shift.vehicle_number.strip() or "—"),
-            ]
-            lbl_w = mm(24.0)
-            row_h = mm(5.2)
-            for lbl, val in meta_rows:
-                painter.setFont(f_meta_lbl)
-                painter.setPen(c_black)
-                painter.drawText(
-                    QRectF(0, y, lbl_w, row_h),
-                    int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                    lbl,
-                )
-                painter.setFont(f_meta_val)
-                painter.drawText(
-                    QRectF(lbl_w, y, w - lbl_w, row_h),
-                    int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                    val,
-                )
-                y += row_h
+            vehicle_str = shift.vehicle_number.strip() or "—"
+            meta_line = (
+                f"{company_str} - {t('pdf.shift.driver')} {driver_str}"
+                f" - {t('pdf.shift.vehicle')} {vehicle_str}"
+            )
+            row_h = mm(5.6)
+            painter.setFont(f_meta_val)
+            painter.setPen(c_black)
+            painter.drawText(
+                QRectF(0, y, w, row_h),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                meta_line,
+            )
+            y += row_h
 
             if shift.status == "DISQUALIFIED":
                 y += mm(1.5)

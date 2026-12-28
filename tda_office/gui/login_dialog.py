@@ -184,12 +184,13 @@ class LoginDialog(QDialog):
         layout.addWidget(self.buttons)
 
         cfg = load_config(self.config_path)
+        self._preferred_username = cfg.last_username.strip()
         _populate_language_combo(self.lang_combo, cfg.language)
         self._retranslate()
         self.password_edit.setFocus()
 
     def _populate_users(self) -> None:
-        current_user = self.user_combo.currentData()
+        current_user = str(self.user_combo.currentData() or "").strip() or self._preferred_username
         self.user_combo.clear()
         employees = {e.uuid: e for e in self.db.list_employees(include_inactive=True)}
         for user in self.db.list_users(include_inactive=False):
@@ -201,9 +202,11 @@ class LoginDialog(QDialog):
                 label = f"{user.username}  —  {emp_txt}"
             self.user_combo.addItem(label, user.username)
         if current_user:
-            idx = self.user_combo.findData(current_user)
-            if idx >= 0:
-                self.user_combo.setCurrentIndex(idx)
+            target = current_user.lower()
+            for i in range(self.user_combo.count()):
+                if str(self.user_combo.itemData(i) or "").strip().lower() == target:
+                    self.user_combo.setCurrentIndex(i)
+                    break
 
     def _on_language_changed(self) -> None:
         pref = str(self.lang_combo.currentData() or "auto")
@@ -237,5 +240,8 @@ class LoginDialog(QDialog):
             self.password_edit.selectAll()
             self.password_edit.setFocus()
             return
+        cfg = load_config(self.config_path)
+        cfg.last_username = user.username
+        save_config(cfg, self.config_path)
         self.authenticated_user = user
         self.accept()
