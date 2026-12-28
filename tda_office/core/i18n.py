@@ -132,6 +132,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "main.tab.templates_shared": "Ride Templates (Shared)",
         "main.tab.shifts_admin": "All Shifts & Reports",
         "main.tab.shifts_driver": "My Shifts & Reports",
+        "main.tab.efficiency": "Efficiency",
         "main.shifts_placeholder_admin": (
             "<h3>Milestone 2 — All Drivers' Shifts &amp; Monthly Reports</h3>"
             "<p>As <b>Admin</b>, you will be able to review shifts and monthly "
@@ -314,6 +315,37 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "The shift has been split into two shifts ({n1} + {n2} entries).\n"
             "Counters were divided at the midpoint — you can fine-tune each shift via 'Edit Shift…'."
         ),
+        # Efficiency Dashboard
+        "eff.subtitle": "Driver Efficiency — Last {n} Shift(s) (max. {max_n})",
+        "eff.subtitle_empty": "Driver Efficiency — Last {max_n} Shifts (no shifts yet)",
+        "eff.driver_filter": "Driver:",
+        "eff.refresh": "Refresh",
+        "eff.empty": "No shifts available yet — sync shifts from TD-Assist to view efficiency charts.",
+        "eff.no_data_sub": "Waiting for shift data",
+        "eff.rides_word": "rides",
+        "eff.card.eur_km": "EFFICIENCY / KM",
+        "eff.card.eur_km_sub": "Total: {total_km}  ·  Avg: {avg_km} / shift",
+        "eff.card.eur_hour": "EFFICIENCY / WORK HOUR",
+        "eff.card.eur_hour_sub": "Work: {work}  ·  {rides} rides",
+        "eff.card.sales": "SALES VOLUME",
+        "eff.card.sales_sub": "Invoice: {inv}  ·  Cash: {cash}  ·  Avg: {avg}",
+        "eff.card.hours": "WORK VS. READINESS",
+        "eff.card.hours_sub": "Work: {work}  ·  Readiness: {rdy} ({rdy_pct}%)",
+        "eff.chart.trend_title": "Efficiency Trend (€/km & €/Work Hour)",
+        "eff.chart.sales_title": "Sales Volume & Vehicle km per Shift",
+        "eff.chart.hours_title": "Work Hours vs. Readiness per Shift",
+        "eff.legend.eur_km": "€/km (left)",
+        "eff.legend.eur_hour": "€/Work h (right)",
+        "eff.legend.invoice": "Invoice",
+        "eff.legend.cash": "Cash",
+        "eff.legend.work": "Work Hours",
+        "eff.legend.readiness": "Readiness",
+        "eff.metric.eur_km": "Sales / km",
+        "eff.metric.eur_hour": "Sales / Work h",
+        "eff.metric.sales": "Sales Volume",
+        "eff.metric.km": "Vehicle km",
+        "eff.metric.work": "Work Hours",
+        "eff.metric.total_shift": "Total Shift",
         # Shift Report PDF
         "shifts.export_pdf_btn": "Export PDF…",
         "shifts.pdf.save_title": "Export Shift Report PDF",
@@ -694,6 +726,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "main.tab.templates_shared": "Fahrtvorlagen (Gemeinsam)",
         "main.tab.shifts_admin": "Alle Schichten & Berichte",
         "main.tab.shifts_driver": "Meine Schichten & Berichte",
+        "main.tab.efficiency": "Effizienz",
         "main.shifts_placeholder_admin": (
             "<h3>Meilenstein 2 — Alle Schichten &amp; Monatsberichte</h3>"
             "<p>Als <b>Admin</b> können Sie hier Schichten und Monatsberichte nach "
@@ -877,6 +910,37 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "Die Schicht wurde in zwei Schichten geteilt ({n1} + {n2} Einträge).\n"
             "Die Zählerstände wurden rechnerisch halbiert — Sie können beide Schichten nun über „Schicht bearbeiten…“ feinjustieren."
         ),
+        # Efficiency Dashboard
+        "eff.subtitle": "Fahrer-Effizienz — Letzte {n} Schicht(en) (max. {max_n})",
+        "eff.subtitle_empty": "Fahrer-Effizienz — Letzte {max_n} Schichten (noch keine Daten)",
+        "eff.driver_filter": "Fahrer:",
+        "eff.refresh": "Aktualisieren",
+        "eff.empty": "Noch keine Schichten vorhanden — bitte Schichten von TD-Assist synchronisieren.",
+        "eff.no_data_sub": "Noch keine Schichtdaten",
+        "eff.rides_word": "Fahrten",
+        "eff.card.eur_km": "EFFIZIENZ / KM",
+        "eff.card.eur_km_sub": "Gesamt: {total_km}  ·  Ø {avg_km} / Schicht",
+        "eff.card.eur_hour": "EFFIZIENZ / LOHNSTUNDE",
+        "eff.card.eur_hour_sub": "Arbeitszeit: {work}  ·  {rides} Fahrten",
+        "eff.card.sales": "UMSATZ (GESAMT)",
+        "eff.card.sales_sub": "Rechnung: {inv}  ·  Bar: {cash}  ·  Ø {avg}",
+        "eff.card.hours": "ARBEITSZEIT VS. BEREITSCHAFT",
+        "eff.card.hours_sub": "Lohnzeit: {work}  ·  Bereitschaft: {rdy} ({rdy_pct}%)",
+        "eff.chart.trend_title": "Effizienz-Verlauf (€/km & €/Lohnstunde)",
+        "eff.chart.sales_title": "Umsatz & Fahrzeug-km pro Schicht",
+        "eff.chart.hours_title": "Lohnstunden vs. Bereitschaft pro Schicht",
+        "eff.legend.eur_km": "€/km (links)",
+        "eff.legend.eur_hour": "€/Std. (rechts)",
+        "eff.legend.invoice": "Rechnung",
+        "eff.legend.cash": "Bar / Kassiert",
+        "eff.legend.work": "Lohnstunden",
+        "eff.legend.readiness": "Bereitschaft",
+        "eff.metric.eur_km": "Umsatz / km",
+        "eff.metric.eur_hour": "Umsatz / Lohnstd.",
+        "eff.metric.sales": "Umsatz",
+        "eff.metric.km": "Fahrzeug-km",
+        "eff.metric.work": "Lohnstunden",
+        "eff.metric.total_shift": "Schichtdauer",
         # Shift Report PDF
         "shifts.export_pdf_btn": "Schicht-PDF…",
         "shifts.pdf.save_title": "Schichtabrechnung als PDF speichern",

@@ -111,8 +111,9 @@ class I18nTests(unittest.TestCase):
                 enable_live_monitor=False,
             )
             self.assertEqual(win.tabs.tabText(0), "My Shifts & Reports")
-            self.assertEqual(win.tabs.tabText(1), "Pre-Orders")
-            self.assertEqual(win.tabs.tabText(2), "Contacts")
+            self.assertEqual(win.tabs.tabText(1), "Efficiency")
+            self.assertEqual(win.tabs.tabText(2), "Pre-Orders")
+            self.assertEqual(win.tabs.tabText(3), "Contacts")
 
             # Switch to German via AccountDialog (opened from top-right user button)
             assert win.account_btn is not None
@@ -131,9 +132,10 @@ class I18nTests(unittest.TestCase):
 
             self.assertEqual(win.tabs.tabText(0), t("main.tab.shifts_driver"))
             self.assertEqual(win.tabs.tabText(0), "Meine Schichten & Berichte")
-            self.assertEqual(win.tabs.tabText(1), "Vorbestellungen")
-            self.assertEqual(win.tabs.tabText(2), "Kontakte")
-            self.assertEqual(win.tabs.tabText(3), "Fahrtvorlagen")
+            self.assertEqual(win.tabs.tabText(1), "Effizienz")
+            self.assertEqual(win.tabs.tabText(2), "Vorbestellungen")
+            self.assertEqual(win.tabs.tabText(3), "Kontakte")
+            self.assertEqual(win.tabs.tabText(4), "Fahrtvorlagen")
             self.assertEqual(load_config(cfg_path).language, "de")
             win.close()
 

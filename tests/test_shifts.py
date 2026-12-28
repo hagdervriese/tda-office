@@ -676,6 +676,101 @@ class ShiftsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.db.split_shift(s2.uuid, s2.events[1].uuid, s2.events[0].end_time, s2.events[1].start_time)
 
+    def test_efficiency_overview_max_20_and_view(self) -> None:
+        from tda_office.core.efficiency_calc import compute_efficiency_overview
+        from tda_office.gui.efficiency_view import EfficiencyView
+
+        # Empty input -> clean zero overview
+        empty = compute_efficiency_overview([])
+        self.assertEqual(empty.shift_count, 0)
+        self.assertEqual(empty.points, [])
+
+        # Build 24 valid shifts + 1 disqualified shift -> must pick newest 20 in chronological order
+        shifts = []
+        base_day = int(datetime(2026, 11, 1, 6, 0).timestamp() * 1000)
+        for i in range(25):
+            st = base_day + i * 24 * 3600 * 1000
+            et = st + 9 * 3600 * 1000  # 9h total
+            sh = Shift(
+                uuid=f"eff-sh-{i:02d}",
+                start_time=st,
+                end_time=et,
+                vehicle_counter_start=10000.0 + i * 200.0,
+                vehicle_counter_end=10000.0 + (i + 1) * 200.0,  # 200 km each
+                status="DISQUALIFIED" if i == 24 else "REVIEWED",
+                events=[
+                    ShiftEvent(
+                        uuid=f"eff-ev-r-{i}",
+                        shift_uuid=f"eff-sh-{i:02d}",
+                        type="TAXI",
+                        start_time=st + 3600 * 1000,
+                        end_time=st + 2 * 3600 * 1000,
+                        ride_data=RideData(
+                            passenger="A",
+                            type_payment="Invoice",
+                            clock_price=300.0,
+                            paid_price=0.0,
+                        ),
+                    ),
+                    ShiftEvent(
+                        uuid=f"eff-ev-c-{i}",
+                        shift_uuid=f"eff-sh-{i:02d}",
+                        type="TAXI",
+                        start_time=st + 3 * 3600 * 1000,
+                        end_time=st + 4 * 3600 * 1000,
+                        ride_data=RideData(
+                            passenger="B",
+                            type_payment="Cash",
+                            clock_price=100.0,
+                            paid_price=100.0,
+                        ),
+                    ),
+                    ShiftEvent(
+                        uuid=f"eff-ev-rdy-{i}",
+                        shift_uuid=f"eff-sh-{i:02d}",
+                        type="READINESS",
+                        start_time=st + 5 * 3600 * 1000,
+                        end_time=st + 6 * 3600 * 1000,  # 1h readiness -> 8h work
+                    ),
+                ],
+            )
+            shifts.append(sh)
+
+        ov = compute_efficiency_overview(shifts, limit=20)
+        self.assertEqual(ov.shift_count, 20)
+        # Disqualified shift #24 excluded -> newest 20 are indices 4..23, ordered chronologically
+        self.assertEqual(ov.points[0].shift_uuid, "eff-sh-04")
+        self.assertEqual(ov.points[-1].shift_uuid, "eff-sh-23")
+        # Each shift: 400 € sales (300 Invoice + 100 Cash), 200 km -> 2.00 €/km; 8h work -> 50.00 €/h
+        self.assertAlmostEqual(ov.total_sales, 20 * 400.0, places=2)
+        self.assertAlmostEqual(ov.total_invoice, 20 * 300.0, places=2)
+        self.assertAlmostEqual(ov.total_cash, 20 * 100.0, places=2)
+        self.assertAlmostEqual(ov.total_vehicle_km, 20 * 200.0, places=2)
+        self.assertAlmostEqual(ov.avg_eur_per_km, 2.00, places=2)
+        self.assertAlmostEqual(ov.avg_eur_per_work_hour, 50.00, places=2)
+        # 8h work vs 1h readiness -> 8 / 9 = 88.89%
+        self.assertAlmostEqual(ov.productive_pct, 800.0 / 9.0, places=2)
+
+        # Smoke test EfficiencyView widget in Driver mode
+        dev1 = self.db.save_device(
+            PairedDevice(
+                device_id="dev-eff",
+                device_name="Phone Eff",
+                last_host="127.0.0.1",
+                port=8080,
+                sync_token="tok-eff",
+                employee_uuid=self.emp1.uuid,
+            )
+        )
+        self.db.import_shifts_for_device(
+            dev1.uuid, self.emp1.uuid, dev1.device_id, [shifts[0], shifts[1]], 1000
+        )
+        view = EfficiencyView(self.db, self.driver1)
+        self.assertEqual(view._overview.shift_count, 2)
+        view.resize(980, 680)
+        view.grab()
+        view.close()
+
 
 if __name__ == "__main__":
     unittest.main()

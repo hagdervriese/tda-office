@@ -40,6 +40,7 @@ from tda_office.core.models import (
 )
 from tda_office.gui.admin_view import AdminView
 from tda_office.gui.contacts_view import ContactsView
+from tda_office.gui.efficiency_view import EfficiencyView
 from tda_office.gui.login_dialog import LoginDialog
 from tda_office.gui.preorders_view import PreOrdersView
 from tda_office.gui.shifts_view import ShiftsView
@@ -439,6 +440,7 @@ class MainWindow(QMainWindow):
         self.shifts_view = ShiftsView(
             self.db, self.current_user, config_path=self.config_path, parent=self
         )
+        self.efficiency_view = EfficiencyView(self.db, self.current_user, self)
 
         if self.current_user.is_admin:
             self.admin_view = AdminView(
@@ -449,22 +451,30 @@ class MainWindow(QMainWindow):
             )
             self.admin_view.data_changed.connect(self.preorders_view.refresh)
             self.admin_view.data_changed.connect(self.shifts_view.refresh)
+            self.admin_view.data_changed.connect(self.efficiency_view.refresh)
             self.admin_view.config_saved.connect(self._on_admin_config_saved)
             self.admin_view.backup_created.connect(
                 lambda msg: self.statusBar().showMessage(msg, 5000)
             )
             self.tabs.addTab(self.admin_view, t("main.tab.admin"))
             self.tabs.addTab(self.shifts_view, t("main.tab.shifts_admin"))
+            self.tabs.addTab(self.efficiency_view, t("main.tab.efficiency"))
             self.tabs.addTab(self.preorders_view, t("main.tab.preorders"))
             self.tabs.addTab(self.contacts_view, t("main.tab.contacts_shared"))
             self.tabs.addTab(self.templates_view, t("main.tab.templates_shared"))
         else:
             self.tabs.addTab(self.shifts_view, t("main.tab.shifts_driver"))
+            self.tabs.addTab(self.efficiency_view, t("main.tab.efficiency"))
             self.tabs.addTab(self.preorders_view, t("main.tab.preorders"))
             self.tabs.addTab(self.contacts_view, t("main.tab.contacts"))
             self.tabs.addTab(self.templates_view, t("main.tab.templates"))
 
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         self.setCentralWidget(self.tabs)
+
+    def _on_tab_changed(self, index: int) -> None:
+        if hasattr(self, "efficiency_view") and self.tabs.widget(index) is self.efficiency_view:
+            self.efficiency_view.refresh()
 
     def _build_shifts_placeholder(self, is_admin: bool) -> QWidget:
         page = QWidget(self)
@@ -627,6 +637,7 @@ class MainWindow(QMainWindow):
         self.templates_view.refresh()
         self.preorders_view.refresh()
         self.shifts_view.refresh()
+        self.efficiency_view.refresh()
         self._refresh_status_indicators()
         self._poll_assigned_device(allow_lan_scan=False)
 
